@@ -105,7 +105,9 @@ export interface FoodItem {
     | 'Paneer, Soya & Dairy'
     | 'Gujarati & Regional'
     | 'South Indian'
+    | 'Vegetables & Sabzi'
     | 'Snacks & Street'
+    | 'Junk & Street Food'
     | 'Fruits & Veggies'
     | 'Nuts, Seeds & Fats'
     | 'Protein & Drinks';

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
-import type { DatabaseState } from '@/types/nutrifit';
+import type { AiProvider, DatabaseState } from '@/types/nutrifit';
 import { hashPassword } from '@/lib/auth';
 import { SEED_INDIAN_FOODS, SEED_RECIPES } from '@/lib/indian-foods-seed';
 import { SEED_EXERCISES, createDefaultRoutine } from '@/lib/workouts-seed';
@@ -225,11 +225,11 @@ export function createInitialDatabaseState(): DatabaseState {
       },
     ],
     aiConfig: {
-      provider: 'gemini',
-      apiKey: process.env.GEMINI_API_KEY || '',
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-      baseUrl: '',
-      configured: Boolean(process.env.GEMINI_API_KEY),
+      provider: (process.env.AI_BASE_URL?.includes('vidhyantra') ? 'custom' : process.env.AI_PROVIDER || (process.env.GEMINI_API_KEY ? 'gemini' : 'custom')) as AiProvider,
+      apiKey: process.env.AI_API_KEY || '',
+      model: process.env.AI_MODEL || '',
+      baseUrl: process.env.AI_BASE_URL || '',
+      configured: Boolean(process.env.AI_API_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY),
     },
     preferences: {
       userId: DEFAULT_USER_ID,
@@ -261,6 +261,12 @@ export function readDatabase(): DatabaseState {
     if (fs.existsSync(DB_FILE)) {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       const parsed = JSON.parse(raw) as DatabaseState;
+      // Merge any newly added seed foods that aren't in the persisted DB yet
+      const existingIds = new Set((parsed.foods || []).map((f) => f.id));
+      const missingFoods = SEED_INDIAN_FOODS.filter((f) => !existingIds.has(f.id));
+      if (missingFoods.length > 0) {
+        parsed.foods = [...(parsed.foods || []), ...missingFoods];
+      }
       globalThis.__nutrifit_db__ = parsed;
       return parsed;
     }

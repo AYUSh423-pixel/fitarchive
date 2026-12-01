@@ -24,6 +24,7 @@ export interface ScannedCandidateItem {
   oilGheeGrams: number;
   confidence: 'high' | 'medium' | 'low';
   sharePct: number;
+  cookingNotes?: string;
 }
 
 export interface PhotoScanResult {
@@ -237,66 +238,71 @@ export async function analyzeFoodPhoto(
   hintText?: string,
   config?: AiConfig
 ): Promise<PhotoScanResult> {
-  // For vision analysis, prioritize Gemini if available
-  const geminiApiKey = config?.apiKey || process.env.GEMINI_API_KEY || '';
-  const geminiModel = config?.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  
-  let provider, apiKey, model, baseUrl;
-  
-  if (geminiApiKey) {
-    // Use Gemini for vision analysis
-    provider = 'gemini';
-    apiKey = geminiApiKey;
-    model = geminiModel;
-    baseUrl = ''; // Not used for Gemini
-    console.log('[analyzeFoodPhoto] Using Gemini for vision analysis');
-  } else {
-    // Fall back to configured provider
-    const resolved = resolveAiCredentials(config);
-    provider = resolved.provider;
-    apiKey = resolved.apiKey;
-    model = resolved.model;
-    baseUrl = resolved.baseUrl;
-    console.log('[analyzeFoodPhoto] Using fallback provider:', provider);
+  const isGeminiKey = (k?: string) => Boolean(k && (k.startsWith('AIza') || k.startsWith('AQ.')));
+
+  // Resolve primary vision provider cleanly without misrouting Vidhyantra/OpenAI keys to Gemini
+  const resolved = resolveAiCredentials(config);
+  const envGeminiKey = process.env.GEMINI_API_KEY && isGeminiKey(process.env.GEMINI_API_KEY)
+    ? process.env.GEMINI_API_KEY
+    : '';
+
+  // Build ordered list of vision-capable attempts (Gemini first if an actual Gemini key exists, then configured provider)
+  const attempts: Array<{ provider: string; apiKey: string; model: string; baseUrl: string }> = [];
+
+  if (base64Image && envGeminiKey) {
+    attempts.push({
+      provider: 'gemini',
+      apiKey: envGeminiKey,
+      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+      baseUrl: '',
+    });
+  } else if (base64Image && config?.provider === 'gemini' && isGeminiKey(config?.apiKey)) {
+    attempts.push({
+      provider: 'gemini',
+      apiKey: config.apiKey,
+      model: config.model || 'gemini-2.5-flash',
+      baseUrl: '',
+    });
   }
 
-  console.log('[analyzeFoodPhoto] Resolved credentials:', { provider, model, baseUrl, hasApiKey: !!apiKey, apiKeyPrefix: apiKey?.substring(0, 10) });
+  if (
+    resolved.apiKey &&
+    (resolved.provider === 'gemini' ||
+      resolved.provider === 'openai' ||
+      resolved.provider === 'openrouter' ||
+      isVidhyantra(resolved.baseUrl, resolved.provider, resolved.apiKey))
+  ) {
+    const alreadyAdded = attempts.some((a) => a.provider === resolved.provider && a.apiKey === resolved.apiKey);
+    if (!alreadyAdded) {
+      attempts.push(resolved);
+    }
+  }
 
-  // Check if we have a vision-capable provider
-  const hasVisionSupport = provider === 'gemini' || provider === 'openai' || provider === 'openrouter' || isVidhyantraUrl(baseUrl);
-
-  console.log('[analyzeFoodPhoto] Vision support check:', { hasVisionSupport, isVidhyantra: isVidhyantraUrl(baseUrl) });
-
-  if (apiKey && hasVisionSupport) {
-    try {
-      const prompt = `You are an expert pure-vegetarian Indian nutritionist AI specializing in homemade Indian cuisine. Analyze this food photo${hintText ? ` (user hint: "${hintText}")` : ''}.
+  const prompt = `You are an expert pure-vegetarian Indian nutritionist AI specializing in homemade Indian cuisine, mixed thalis, street food, and everyday meals. Analyze this food photo${hintText ? ` (user hint: "${hintText}")` : ''}.
 
 RULES:
 - PURE VEGETARIAN ONLY — no eggs, no meat, no fish, no seafood. User is strictly vegetarian.
-- Identify every visible food item separately (roti, dal, sabzi, rice, chutney, raita, etc.).
-- Use Indian cooking method awareness:
-  • Roti/phulka on tawa: assume 2–3g ghee each unless clearly dry
-  • Dal/curry: assume 10–15g oil/ghee per bowl for tempering (tadka)
-  • Sabzi (dry): 8–12g oil for 1 bowl serving
-  • Sabzi (gravy): 12–18g oil for 1 bowl
-  • Poha/upma: 5–8g oil per plate
-  • Fried items (puri, pakoda, vada): 15–25g oil absorbed
-  • Biryani/pulao: 10g ghee per bowl estimate
+- Mixed Indian dishes (thalis, sabzi + dal + rice + roti) can look visually similar — look closely at textures, colors, and garnishes, and separate EVERY visible item (roti, dal, sabzi, rice, raita, salad, chutney).
+- Use realistic Indian cooking method awareness:
+  • Roti/phulka on tawa: 2–3g ghee each unless clearly dry
+  • Dal/curry: 10–15g oil/ghee per bowl for tempering (tadka)
+  • Sabzi (dry like bhindi/aloo gobi): 8–12g oil per bowl; Sabzi (gravy): 12–18g oil per bowl
+  • Poha/upma/fried rice/pulao: 6–12g oil/ghee per bowl
+  • Fried items / street food / junk food (samosa, puri, pizza, burger, fries): 12–25g oil/fat
   • Salad/raita/kachumber: 0–2g oil only
-- For each item, estimate a realistic Indian home-cooked portion (not restaurant size, not too small).
 - If the user hint specifies an item, treat it as definitely present and accurately portioned.
 - Output STRICT valid JSON only — no markdown, no preamble, no commentary.
 
 Respond ONLY in this exact JSON shape:
 {
   "dishTitle": "short descriptive title",
-  "cuisineLabel": "e.g. Homemade Gujarati Thali / North Indian Dinner / South Indian Breakfast",
+  "cuisineLabel": "e.g. Homemade Gujarati Thali / North Indian Dinner / South Indian Breakfast / Street Food",
   "cookingMethod": "tawa-cooked|pressure-cooked|deep-fried|air-fried|raw|grilled|steamed|stir-fried",
   "items": [
     {
-      "name": "Indian Food Name in English",
+      "name": "Food Name in English",
       "quantity": 1,
-      "unit": "bowl|piece|g|cup|tbsp|tsp|serving|plate",
+      "unit": "bowl|piece|g|cup|tbsp|tsp|serving|slice",
       "weightGrams": 150,
       "calories": 200,
       "proteinG": 10,
@@ -308,73 +314,62 @@ Respond ONLY in this exact JSON shape:
       "cookingNotes": "e.g. tawa-fried with 2g ghee, home-style tadka"
     }
   ],
-  "clarifyingQuestions": ["Ask about portion size or ghee amount if uncertain"],
-  "disclaimer": "Estimates for home-cooked Indian portions. Confirm ghee/oil amounts."
+  "clarifyingQuestions": ["Ask about any ambiguous mixed sabzi/dal or extra ghee/butter"],
+  "disclaimer": "Estimates for home-cooked/street portions. Confirm items & ghee/oil amounts."
 }`;
 
+  for (const attempt of attempts) {
+    const { provider, apiKey, model, baseUrl } = attempt;
+    try {
       let jsonText: string | null = null;
 
       if (provider === 'gemini') {
+        const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+        if (base64Image) {
+          parts.push({ inlineData: { mimeType: mimeType || 'image/jpeg', data: base64Image } });
+        }
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    { text: prompt },
-                    { inlineData: { mimeType: mimeType || 'image/jpeg', data: base64Image } },
-                  ],
-                },
-              ],
+              contents: [{ parts }],
               generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
             }),
+            signal: AbortSignal.timeout(20000),
           }
         );
 
         if (res.ok) {
           const data = await res.json();
-          jsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          jsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
         }
       } else if (isVidhyantra(baseUrl, provider, apiKey)) {
-        // Vidhyantra sol (GPT-6 flagship) — supports image analysis via image field
-        console.log('[Vidhyantra] Provider detected, preparing request...', {
-          hasImage: !!base64Image,
-          imageLength: base64Image?.length || 0,
-          mimeType,
-          hasHint: !!hintText,
-          model,
-          baseUrl
-        });
-
         const analysisPrompt = hintText
-          ? `${prompt}\n\nThe user described their meal as: "${hintText}".\nUsing your expert knowledge of Indian home cooking, identify all the food items likely present in this description, estimate their weights and portions for a typical Indian household serving size, and calculate macros including realistic oil/ghee for home-cooking methods (e.g. tadka for dal, ghee on roti, oil in sabzi). Return ONLY the JSON described above.`
+          ? `${prompt}\n\nThe user described their meal as: "${hintText}".\nIdentify all food items present, estimate weights and portions for typical Indian household/restaurant serving sizes, and calculate macros including realistic oil/ghee. Return ONLY the JSON described above.`
           : prompt;
 
-        try {
-          jsonText = await callVidhyantraChat(
-            [{ role: 'user', content: analysisPrompt }],
-            apiKey,
-            baseUrl,
-            model,
-            base64Image,
-            mimeType
-          );
-          console.log('[Vidhyantra] Response received:', jsonText ? 'Success' : 'Empty/Null response');
-          
-          // If Vidhyantra returns empty or error, log it clearly
-          if (!jsonText) {
-            console.warn('[Vidhyantra] Vision analysis returned empty response. This may indicate the Vidhyantra model does not support image analysis. Falling back to local estimates.');
-          }
-        } catch (err) {
-          console.error('[Vidhyantra] Analysis error:', err);
-          jsonText = null;
-        }
+        jsonText = await callVidhyantraChat(
+          [{ role: 'user', content: analysisPrompt }],
+          apiKey,
+          baseUrl,
+          model,
+          base64Image || undefined,
+          mimeType
+        );
       } else {
-        // OpenAI / Groq / OpenRouter / Custom vision endpoint
         const targetUrl = `${(baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
+        const contentPayload: unknown = base64Image
+          ? [
+              { type: 'text', text: prompt },
+              {
+                type: 'image_url',
+                image_url: { url: `data:${mimeType || 'image/jpeg'};base64,${base64Image}` },
+              },
+            ]
+          : prompt;
+
         const res = await fetch(targetUrl, {
           method: 'POST',
           headers: {
@@ -384,36 +379,23 @@ Respond ONLY in this exact JSON shape:
           },
           body: JSON.stringify({
             model: model || 'gpt-4o-mini',
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: prompt },
-                  {
-                    type: 'image_url',
-                    image_url: { url: `data:${mimeType || 'image/jpeg'};base64,${base64Image}` },
-                  },
-                ],
-              },
-            ],
+            messages: [{ role: 'user', content: contentPayload }],
             response_format: { type: 'json_object' },
             temperature: 0.2,
           }),
+          signal: AbortSignal.timeout(20000),
         });
 
         if (res.ok) {
           const data = await res.json();
-          jsonText = data?.choices?.[0]?.message?.content;
+          jsonText = data?.choices?.[0]?.message?.content || null;
         }
       }
 
       if (jsonText) {
-        console.log('[analyzeFoodPhoto] Raw jsonText (first 500 chars):', jsonText?.substring(0, 500));
         const parsed = extractJsonFromAiResponse(jsonText);
-        console.log('[analyzeFoodPhoto] Parsed result:', parsed ? 'Success' : 'Failed', parsed ? { dishTitle: parsed.dishTitle, itemsCount: parsed.items?.length } : null);
-        if (parsed && Array.isArray(parsed.items)) {
-          // Return AI response even if items is empty - it may have clarifying questions
-          const items: ScannedCandidateItem[] = (parsed.items || []).map((it: ScannedCandidateItem, idx: number) => ({
+        if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+          const items: ScannedCandidateItem[] = parsed.items.map((it: ScannedCandidateItem, idx: number) => ({
             ...it,
             tempId: `scan-${Date.now()}-${idx}`,
           }));
@@ -426,12 +408,12 @@ Respond ONLY in this exact JSON shape:
               'Was extra ghee or butter added on top of the roti/dal?',
             ],
             disclaimer:
-              'Photo-based nutrition values are AI estimates, not exact lab measurements. Please review and adjust before saving.',
+              'Photo-based nutrition values are AI estimates. Please confirm or edit mixed items before saving.',
           };
         }
       }
-    } catch {
-      // Fall through cleanly to labelled local fallback
+    } catch (err) {
+      console.warn(`[analyzeFoodPhoto] Attempt with ${provider} failed:`, err);
     }
   }
 
@@ -593,11 +575,26 @@ export function parseNaturalLanguageFood(
     { keywords: ['paneer'], foodId: 'food-paneer-raw', ambiguousHint: 'Was the paneer raw/grilled or cooked in a creamy gravy?' },
     { keywords: ['soya', 'soybean', 'meal maker'], foodId: 'food-soya-curry' },
     { keywords: ['jeera rice'], foodId: 'food-jeera-rice' },
+    { keywords: ['fried rice'], foodId: 'food-veg-fried-rice' },
+    { keywords: ['pulao', 'pulav'], foodId: 'food-veg-pulao' },
+    { keywords: ['biryani'], foodId: 'food-veg-biryani' },
+    { keywords: ['curd rice', 'dahi chawal'], foodId: 'food-curd-rice' },
+    { keywords: ['lemon rice'], foodId: 'food-lemon-rice' },
+    { keywords: ['brown rice'], foodId: 'food-brown-rice' },
     { keywords: ['rice', 'chawal', 'bhat'], foodId: 'food-steamed-rice' },
+    { keywords: ['bhindi', 'okra', 'ladyfinger'], foodId: 'food-bhindi-masala' },
+    { keywords: ['aloo gobi', 'gobi'], foodId: 'food-aloo-gobi' },
+    { keywords: ['baingan', 'bharta', 'eggplant'], foodId: 'food-baingan-bharta' },
+    { keywords: ['mix veg', 'mixed veg', 'sabzi', 'subzi'], foodId: 'food-mix-veg-sabzi', ambiguousHint: 'Which vegetable sabzi did you have?' },
+    { keywords: ['lauki', 'dudhi', 'bottle gourd'], foodId: 'food-lauki-sabzi' },
+    { keywords: ['methi aloo', 'aloo methi'], foodId: 'food-methi-aloo' },
+    { keywords: ['cabbage', 'patta gobi'], foodId: 'food-cabbage-peas' },
+    { keywords: ['mushroom'], foodId: 'food-mushroom-matar' },
     { keywords: ['poha'], foodId: 'food-poha' },
     { keywords: ['upma'], foodId: 'food-upma' },
     { keywords: ['khichdi'], foodId: 'food-moong-khichdi' },
     { keywords: ['rajma'], foodId: 'food-rajma' },
+    { keywords: ['chole bhature', 'bhature'], foodId: 'food-chole-bhature' },
     { keywords: ['chole', 'chana'], foodId: 'food-chole' },
     { keywords: ['curd', 'dahi', 'yogurt'], foodId: 'food-curd-dahi' },
     { keywords: ['greek yogurt', 'hung curd'], foodId: 'food-greek-yogurt' },
@@ -607,7 +604,22 @@ export function parseNaturalLanguageFood(
     { keywords: ['moong chilla', 'moong dal chilla'], foodId: 'food-moong-chilla' },
     { keywords: ['dhokla'], foodId: 'food-dhokla' },
     { keywords: ['idli'], foodId: 'food-idli' },
+    { keywords: ['masala dosa'], foodId: 'food-masala-dosa' },
+    { keywords: ['uttapam'], foodId: 'food-uttapam' },
     { keywords: ['dosa'], foodId: 'food-plain-dosa' },
+    { keywords: ['pizza'], foodId: 'food-veg-pizza' },
+    { keywords: ['burger'], foodId: 'food-veg-burger' },
+    { keywords: ['fries', 'french fries'], foodId: 'food-french-fries' },
+    { keywords: ['samosa'], foodId: 'food-samosa' },
+    { keywords: ['vada pav'], foodId: 'food-vada-pav' },
+    { keywords: ['pav bhaji'], foodId: 'food-pav-bhaji' },
+    { keywords: ['pani puri', 'golgappa'], foodId: 'food-pani-puri' },
+    { keywords: ['momo', 'momos'], foodId: 'food-veg-momos' },
+    { keywords: ['maggi', 'noodles'], foodId: 'food-maggi-noodles' },
+    { keywords: ['gulab jamun'], foodId: 'food-gulab-jamun' },
+    { keywords: ['ice cream'], foodId: 'food-ice-cream' },
+    { keywords: ['chips', 'lays'], foodId: 'food-potato-chips' },
+    { keywords: ['cold drink', 'coke', 'pepsi', 'cola', 'soda'], foodId: 'food-cold-drink' },
     { keywords: ['banana'], foodId: 'food-banana' },
     { keywords: ['apple'], foodId: 'food-apple' },
     { keywords: ['salad', 'kachumber'], foodId: 'food-kachumber' },
@@ -688,6 +700,234 @@ export function parseNaturalLanguageFood(
   }
 
   return { items, clarifyingQuestions };
+}
+
+export interface DescribeFoodResult {
+  mode: string;
+  dishTitle: string;
+  items: ScannedCandidateItem[];
+  digestionInfo: {
+    digestionTime: string;
+    heavinessLevel: 'Light' | 'Moderate' | 'Heavy / Junk';
+    gutNotes: string;
+  };
+  recoveryPlan: {
+    hydrationTip: string;
+    nextMealTip: string;
+    activityTip: string;
+    balanceSummary: string;
+  };
+}
+
+export async function describeAndAnalyzeFood(
+  description: string,
+  foods: FoodItem[],
+  config?: AiConfig
+): Promise<DescribeFoodResult> {
+  const { provider, apiKey, model, baseUrl } = resolveAiCredentials(config);
+
+  const prompt = `You are an expert Indian Pure-Vegetarian Nutritionist & Gut-Health Coach.
+The user ate or wants to log this food description (which may be a homemade Indian dish, vegetable sabzi, rice variety, South Indian item like masala dosa, or junk/street food like pizza/samosa/momos):
+"${description}"
+
+Analyze EVERY food item mentioned and provide:
+1. Accurate nutrition breakdown (calories, proteinG, carbsG, fatG, oilGheeGrams, weightGrams, unit, quantity). Assume realistic Indian household or restaurant portions if quantity is not specified. Strictly pure-vegetarian (no eggs/meat/fish).
+2. Digestion analysis: how long it takes to digest (in hours, or days if heavy fried/junk food affects water retention/gut transit), heaviness level ("Light", "Moderate", or "Heavy / Junk"), and brief gut notes.
+3. Maintenance / Recovery Plan ("what to do after eating this to stay on track"):
+   - hydrationTip: exact water/jeera-water/chaas advice
+   - nextMealTip: what to eat for the next meal to balance macros & hit protein
+   - activityTip: step count or light walk recommendation
+   - balanceSummary: encouraging 1-line reassurance
+
+Output STRICT valid JSON only — no markdown, no extra text:
+{
+  "dishTitle": "Short meal title",
+  "items": [
+    {
+      "name": "Food Item Name",
+      "quantity": 1,
+      "unit": "serving|bowl|piece|g|cup|slice",
+      "weightGrams": 180,
+      "calories": 350,
+      "proteinG": 8.5,
+      "carbsG": 52,
+      "fatG": 12,
+      "oilGheeGrams": 10,
+      "confidence": "high|medium",
+      "sharePct": 100,
+      "cookingNotes": "brief prep/oil note"
+    }
+  ],
+  "digestionInfo": {
+    "digestionTime": "e.g. 3–4 hours (or 12–24 hours for full sodium/oil clearance)",
+    "heavinessLevel": "Light|Moderate|Heavy / Junk",
+    "gutNotes": "Short explanation of fiber, oil, or fermentation impact"
+  },
+  "recoveryPlan": {
+    "hydrationTip": "e.g. Drink 500 ml warm water or jeera water over the next 2 hours",
+    "nextMealTip": "e.g. Keep your next meal light and protein-rich (150g grilled paneer or moong dal)",
+    "activityTip": "e.g. Take a 20-minute walk (~2,000 steps) after eating to support digestion",
+    "balanceSummary": "One meal never breaks progress—balance the rest of the day with protein and fiber."
+  }
+}`;
+
+  if (apiKey) {
+    try {
+      let jsonText: string | null = null;
+
+      if (provider === 'gemini') {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.25 },
+            }),
+            signal: AbortSignal.timeout(20000),
+          }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          jsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+        }
+      } else if (isVidhyantra(baseUrl, provider, apiKey)) {
+        jsonText = await callVidhyantraChat(
+          [{ role: 'user', content: prompt }],
+          apiKey,
+          baseUrl,
+          model
+        );
+      } else {
+        const targetUrl = `${(baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
+        const res = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`,
+            ...(provider === 'openrouter' ? { 'HTTP-Referer': 'https://nutrifit.app', 'X-Title': 'NutriFit AI' } : {}),
+          },
+          body: JSON.stringify({
+            model: model || 'gpt-4o-mini',
+            messages: [{ role: 'user', content: prompt }],
+            response_format: { type: 'json_object' },
+            temperature: 0.25,
+          }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          jsonText = data?.choices?.[0]?.message?.content || null;
+        }
+      }
+
+      if (jsonText) {
+        const parsed = extractJsonFromAiResponse(jsonText);
+        if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+          const items: ScannedCandidateItem[] = parsed.items.map((it: ScannedCandidateItem, idx: number) => ({
+            ...it,
+            tempId: `desc-${Date.now()}-${idx}`,
+          }));
+          return {
+            mode: provider,
+            dishTitle: parsed.dishTitle || description,
+            items,
+            digestionInfo: parsed.digestionInfo || {
+              digestionTime: '3–5 hours',
+              heavinessLevel: 'Moderate',
+              gutNotes: 'Estimated based on standard Indian preparation.',
+            },
+            recoveryPlan: parsed.recoveryPlan || {
+              hydrationTip: 'Drink 300–500 ml water over the next 2 hours.',
+              nextMealTip: 'Prioritize lean veg protein (paneer, soya, or dal) in your next meal.',
+              activityTip: 'A 15-minute walk after eating helps regulate blood sugar.',
+              balanceSummary: 'Logged cleanly—stay consistent with your daily protein and water goals!',
+            },
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('[describeAndAnalyzeFood] AI call failed, using smart local fallback:', err);
+    }
+  }
+
+  // Smart Local Fallback
+  const parsed = parseNaturalLanguageFood(description, foods);
+  const lower = description.toLowerCase();
+  const isJunk = /pizza|burger|fries|samosa|vada pav|pav bhaji|chole bhature|maggi|momos|chips|gulab jamun|ice cream|cake|pastry|cola|cold drink|fried/i.test(lower);
+  const isHeavy = isJunk || /biryani|paratha|dosa|paneer butter|dal makhani|pulao/i.test(lower);
+
+  const fallbackItems: ScannedCandidateItem[] =
+    parsed.items.length > 0
+      ? parsed.items.map((it, idx) => ({
+          tempId: `desc-local-${idx}`,
+          foodId: it.foodId,
+          name: it.name,
+          quantity: it.quantity,
+          unit: it.unit,
+          weightGrams: it.weightGrams,
+          calories: it.calories,
+          proteinG: it.proteinG,
+          carbsG: it.carbsG,
+          fatG: it.fatG,
+          oilGheeGrams: it.oilGheeGrams,
+          confidence: 'medium',
+          sharePct: Math.round(100 / parsed.items.length),
+        }))
+      : [
+          {
+            tempId: 'desc-local-0',
+            name: description.trim().slice(0, 60),
+            quantity: 1,
+            unit: 'serving',
+            weightGrams: 180,
+            calories: isJunk ? 380 : isHeavy ? 310 : 210,
+            proteinG: isJunk ? 8 : 7,
+            carbsG: isJunk ? 46 : 32,
+            fatG: isJunk ? 17 : 8,
+            oilGheeGrams: isJunk ? 14 : 6,
+            confidence: 'low',
+            sharePct: 100,
+            cookingNotes: 'Estimated serving (edit values below if needed)',
+          },
+        ];
+
+  return {
+    mode: 'local_estimate',
+    dishTitle: fallbackItems.map((i) => i.name.split('(')[0].trim()).slice(0, 2).join(' & '),
+    items: fallbackItems,
+    digestionInfo: isJunk
+      ? {
+          digestionTime: '6–8 hours (1–2 days for full sodium & oil bloat clearance)',
+          heavinessLevel: 'Heavy / Junk',
+          gutNotes: 'Refined carbs, sodium, and cooking oil slow gastric emptying and can cause temporary water retention.',
+        }
+      : isHeavy
+        ? {
+            digestionTime: '4–6 hours',
+            heavinessLevel: 'Moderate',
+            gutNotes: 'Moderate fats and complex carbs provide steady energy; pair with fiber/curd for smoother digestion.',
+          }
+        : {
+            digestionTime: '2.5–4 hours',
+            heavinessLevel: 'Light',
+            gutNotes: 'Light home-style vegetarian food digests smoothly without bloating.',
+          },
+    recoveryPlan: isJunk
+      ? {
+          hydrationTip: 'Drink 500 ml warm water or jeera/lemon water to flush excess sodium.',
+          nextMealTip: 'Make your next meal light & high-protein: 150g grilled paneer/tofu or 1 bowl moong dal + kachumber salad.',
+          activityTip: 'Walk 20–25 minutes (~2,000–2,500 steps) within an hour to blunt the glucose spike.',
+          balanceSummary: 'One treat meal will not hurt your progress—just hit your protein and water targets for the rest of today!',
+        }
+      : {
+          hydrationTip: 'Drink 1 glass of water or masala chaas 30 minutes after your meal.',
+          nextMealTip: 'Add a protein anchor (paneer, soya chunks, hung curd, or whey) in your next meal.',
+          activityTip: 'Take a relaxed 10–15 minute walk to aid digestion.',
+          balanceSummary: 'Balanced choice! Keep tracking portions and oil/ghee for steady results.',
+        },
+  };
 }
 
 export async function runDietitianChat(

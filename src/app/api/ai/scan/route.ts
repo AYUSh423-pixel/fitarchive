@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-guard';
 import { analyzeFoodPhoto } from '@/lib/ai-engine';
 
+export const maxDuration = 30;
+
 export async function POST(req: Request) {
   const guard = await requireAuth();
   if (guard.error) return guard.error;

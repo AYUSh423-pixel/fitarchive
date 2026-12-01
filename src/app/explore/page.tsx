@@ -20,6 +20,7 @@ import {
 import Link from 'next/link';
 import type { FoodItem, Recipe, MealSlot } from '@/types/nutrifit';
 import { getFoodVisual } from '@/lib/food-visuals';
+import { FoodLogModal } from '@/components/FoodLogModal';
 
 const TOOLS = [
   { label: 'Meal planner', icon: <CalendarDays className="w-5 h-5 text-[#B45309]" />, href: '/planner' },
@@ -40,6 +41,7 @@ export default function IndianFoodExplorePage() {
   const [quantity, setQuantity] = useState(1);
   const [mealSlot, setMealSlot] = useState<MealSlot>('lunch');
   const [addingToMeal, setAddingToMeal] = useState(false);
+  const [describeModalOpen, setDescribeModalOpen] = useState(false);
 
   const loadFoods = useCallback(async () => {
     setLoading(true);
@@ -120,23 +122,33 @@ export default function IndianFoodExplorePage() {
 
   return (
     <div className="space-y-5 max-w-2xl mx-auto pb-12">
-      {/* Search bar */}
-      <div className="flex items-center gap-3 card-minimal px-4 py-3 shadow-xs animate-fade-in focus-within:ring-2 focus-within:ring-[#B45309]/20 focus-within:border-[#B45309] transition-all">
-        <Search className="w-5 h-5 text-[#8C827A] shrink-0" />
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search dal, paneer, roti, sabzi…"
-          className="flex-1 bg-transparent text-sm text-[#1C1917] placeholder-[#8C827A] focus:outline-none"
-        />
-        {query && (
-          <button
-            onClick={() => setQuery('')}
-            className="w-6 h-6 rounded-full bg-[#FAF8F5] flex items-center justify-center text-[#8C827A] hover:text-[#1C1917]"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
+      {/* Search bar + Describe AI button */}
+      <div className="flex items-center gap-2">
+        <div className="flex-1 flex items-center gap-3 card-minimal px-4 py-3 shadow-xs animate-fade-in focus-within:ring-2 focus-within:ring-[#B45309]/20 focus-within:border-[#B45309] transition-all">
+          <Search className="w-5 h-5 text-[#8C827A] shrink-0" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search dal, sabzi, rice, dosa, pizza…"
+            className="flex-1 bg-transparent text-sm text-[#1C1917] placeholder-[#8C827A] focus:outline-none"
+          />
+          {query && (
+            <button
+              onClick={() => setQuery('')}
+              className="w-6 h-6 rounded-full bg-[#FAF8F5] flex items-center justify-center text-[#8C827A] hover:text-[#1C1917]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+        <button
+          onClick={() => setDescribeModalOpen(true)}
+          className="shrink-0 px-3.5 py-3 rounded-2xl bg-[#B45309] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm tactile-press-sm cursor-pointer"
+          title="Describe unlisted food to AI"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Describe</span>
+        </button>
       </div>
 
       {/* Filter chips */}
@@ -188,17 +200,28 @@ export default function IndianFoodExplorePage() {
               ))}
             </div>
           ) : foods.length === 0 ? (
-            <div className="card-minimal p-8 text-center text-[#8C827A]">
-              <p className="font-semibold text-sm">No dishes found matching your selection.</p>
-              <button
-                onClick={() => {
-                  setActiveFilter('All');
-                  setQuery('');
-                }}
-                className="mt-3 px-4 py-2 rounded-full bg-[#B45309] text-white text-xs font-bold tactile-press-sm cursor-pointer"
-              >
-                Browse All Foods
-              </button>
+            <div className="card-minimal p-8 text-center text-[#8C827A] space-y-3">
+              <p className="font-semibold text-sm">
+                No dishes found{query ? ` for "${query}"` : ' matching your selection'}.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  onClick={() => setDescribeModalOpen(true)}
+                  className="px-4 py-2 rounded-full bg-[#B45309] text-white text-xs font-bold flex items-center gap-1.5 tactile-press-sm cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Describe {query ? `"${query}"` : 'Food'} to AI</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveFilter('All');
+                    setQuery('');
+                  }}
+                  className="px-4 py-2 rounded-full bg-[#FAF8F5] border border-[#E7E3D8] text-[#1C1917] text-xs font-bold tactile-press-sm cursor-pointer"
+                >
+                  Browse All Foods
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -426,6 +449,14 @@ export default function IndianFoodExplorePage() {
           </div>
         </div>
       )}
+
+      <FoodLogModal
+        open={describeModalOpen}
+        onClose={() => setDescribeModalOpen(false)}
+        initialMode="describe"
+        initialQuery={query}
+        onSaved={() => setDescribeModalOpen(false)}
+      />
     </div>
   );
 }

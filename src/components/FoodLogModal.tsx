@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Check, HelpCircle, Mic, MicOff, Plus, Search, X, PlusCircle, Calculator, Trash2 } from 'lucide-react';
+import { Check, HelpCircle, Mic, MicOff, Plus, Search, X, PlusCircle, Calculator, Trash2, Sparkles, Clock, Droplets, RotateCcw } from 'lucide-react';
 import type { FoodItem, FoodUnit, MealSlot } from '@/types/nutrifit';
+import type { DescribeFoodResult } from '@/lib/ai-engine';
 import { AddCustomFoodModal } from '@/components/AddCustomFoodModal';
 
 interface FoodLogModalProps {
@@ -10,7 +11,8 @@ interface FoodLogModalProps {
   onClose: () => void;
   defaultMealSlot?: MealSlot;
   defaultDate?: string;
-  initialMode?: 'manual' | 'voice';
+  initialMode?: 'manual' | 'voice' | 'describe';
+  initialQuery?: string;
   onSaved: () => void;
 }
 
@@ -32,9 +34,10 @@ export function FoodLogModal({
   defaultMealSlot = 'lunch',
   defaultDate,
   initialMode = 'manual',
+  initialQuery = '',
   onSaved,
 }: FoodLogModalProps) {
-  const [mode, setMode] = useState<'manual' | 'voice'>(initialMode);
+  const [mode, setMode] = useState<'manual' | 'voice' | 'describe'>(initialMode);
   const [mealSlot, setMealSlot] = useState<MealSlot>(defaultMealSlot);
   const [query, setQuery] = useState('');
   const [foods, setFoods] = useState<FoodItem[]>([]);
@@ -45,6 +48,11 @@ export function FoodLogModal({
   const [showGuide, setShowGuide] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Describe AI state
+  const [describeText, setDescribeText] = useState('');
+  const [describing, setDescribing] = useState(false);
+  const [describeResult, setDescribeResult] = useState<DescribeFoodResult | null>(null);
 
   // Custom food modal
   const [showCustomFood, setShowCustomFood] = useState(false);
@@ -86,7 +94,10 @@ export function FoodLogModal({
   useEffect(() => {
     setMode(initialMode);
     setMealSlot(defaultMealSlot);
-  }, [initialMode, defaultMealSlot, open]);
+    if (initialQuery) {
+      setDescribeText(initialQuery);
+    }
+  }, [initialMode, defaultMealSlot, initialQuery, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -328,6 +339,66 @@ export function FoodLogModal({
     }
   };
 
+  const handleDescribeFood = async () => {
+    const trimmed = describeText.trim();
+    if (!trimmed || describing) return;
+    setDescribing(true);
+    setError('');
+    try {
+      const res = await fetch('/api/ai/describe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not analyze food description');
+      setDescribeResult(data as DescribeFoodResult);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDescribing(false);
+    }
+  };
+
+  const handleSaveDescribedItems = async () => {
+    if (!describeResult || describeResult.items.length === 0) return;
+    setSaving(true);
+    setError('');
+    try {
+      const res = await fetch('/api/food-logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          logDate: defaultDate,
+          mealSlot,
+          items: describeResult.items.map((it) => ({
+            foodId: it.foodId,
+            foodName: it.name,
+            quantity: it.quantity,
+            unit: it.unit,
+            weightGrams: it.weightGrams,
+            calories: it.calories,
+            proteinG: it.proteinG,
+            carbsG: it.carbsG,
+            fatG: it.fatG,
+            loggingMethod: 'ai_describe',
+            confidence: 'ai_confirmed_estimate',
+            oilGheeGrams: it.oilGheeGrams,
+          })),
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to save described food items');
+      setDescribeResult(null);
+      setDescribeText('');
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const previewMult = selectedFood ? computeMultiplier(selectedFood, quantity, unit) : 1;
 
   return (
@@ -367,7 +438,7 @@ export function FoodLogModal({
             ))}
           </div>
 
-          <div className="flex gap-1.5 bg-[#FAF8F5] border border-[#E7E3D8]/60 p-1 rounded-full">
+          <div className="flex gap-1 bg-[#FAF8F5] border border-[#E7E3D8]/60 p-1 rounded-full">
             <button
               onClick={() => setMode('manual')}
               className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer tactile-press-sm ${
@@ -375,6 +446,14 @@ export function FoodLogModal({
               }`}
             >
               Manual
+            </button>
+            <button
+              onClick={() => setMode('describe')}
+              className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1 cursor-pointer tactile-press-sm ${
+                mode === 'describe' ? 'bg-[#B45309] text-white shadow-xs' : 'text-[#B45309]'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" /> Describe
             </button>
             <button
               onClick={() => setMode('voice')}
@@ -553,6 +632,25 @@ export function FoodLogModal({
                       </div>
                     </button>
                   ))}
+                  {foods.length === 0 && query.trim().length > 0 && (
+                    <div className="p-4 rounded-2xl bg-[#FFF7ED] border border-[#FED7AA] text-center space-y-2.5">
+                      <p className="text-xs font-semibold text-[#713600]">
+                        &ldquo;{query}&rdquo; not found in the list?
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDescribeText(query);
+                          setDescribeResult(null);
+                          setMode('describe');
+                        }}
+                        className="w-full py-2.5 px-4 rounded-full bg-[#B45309] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer tactile-press-sm"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Describe &ldquo;{query}&rdquo; to AI</span>
+                      </button>
+                    </div>
+                  )}
                   {/* Add Custom Food Button */}
                   <button
                     onClick={() => setShowCustomFood(true)}
@@ -564,6 +662,140 @@ export function FoodLogModal({
                 </div>
               )}
             </>
+          ) : mode === 'describe' ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#E7E3D8] space-y-3">
+                <div>
+                  <p className="font-semibold text-sm text-[#1C1917] flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-[#B45309]" />
+                    Describe Any Meal, Sabzi, Rice, or Junk Food
+                  </p>
+                  <p className="text-xs text-[#8C827A] mt-0.5">
+                    AI calculates calories, macros, digestion time, and what to do after eating it.
+                  </p>
+                </div>
+                <textarea
+                  rows={2}
+                  value={describeText}
+                  onChange={(e) => setDescribeText(e.target.value)}
+                  placeholder="e.g. 1 masala dosa with sambar, OR 2 slices veg pizza and cold drink, OR bhindi sabzi with 2 rotis"
+                  className="tactile-input w-full p-3 text-sm"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDescribeFood}
+                    disabled={!describeText.trim() || describing}
+                    className="flex-1 py-2.5 px-4 rounded-full bg-[#B45309] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer tactile-press-sm"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{describing ? 'Analyzing with AI...' : describeResult ? 'Research Again' : 'Analyze with AI'}</span>
+                  </button>
+                  {describeResult && (
+                    <button
+                      type="button"
+                      onClick={() => setDescribeResult(null)}
+                      className="px-3 py-2.5 rounded-full bg-white border border-[#E7E3D8] text-xs font-semibold text-[#78716C] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {describeResult && (
+                <div className="space-y-3 animate-fade-in">
+                  <div className="flex items-center justify-between px-1">
+                    <h3 className="font-bold text-sm text-[#1C1917]">{describeResult.dishTitle}</h3>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                        describeResult.digestionInfo.heavinessLevel === 'Heavy / Junk'
+                          ? 'bg-[#FEE2E2] text-[#DC2626]'
+                          : describeResult.digestionInfo.heavinessLevel === 'Moderate'
+                            ? 'bg-[#FEF3C7] text-[#B45309]'
+                            : 'bg-[#DCFCE7] text-[#15803D]'
+                      }`}
+                    >
+                      {describeResult.digestionInfo.heavinessLevel}
+                    </span>
+                  </div>
+
+                  {/* Parsed Items */}
+                  <div className="space-y-2">
+                    {describeResult.items.map((it, idx) => (
+                      <div
+                        key={it.tempId || idx}
+                        className="p-3 rounded-2xl bg-white border border-[#E7E3D8] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-sm text-[#1C1917] truncate">{it.name}</p>
+                          <p className="text-xs text-[#8C827A]">
+                            {it.quantity} {it.unit} ({it.weightGrams}g) • P: {it.proteinG}g • C: {it.carbsG}g • F: {it.fatG}g
+                          </p>
+                          {it.cookingNotes && (
+                            <p className="text-[11px] text-[#B45309] mt-0.5">{it.cookingNotes}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-bold text-[#B45309] bg-[#FFF7ED] px-2.5 py-1 rounded-full">
+                            {it.calories} kcal
+                          </span>
+                          {describeResult.items.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDescribeResult((prev) =>
+                                  prev ? { ...prev, items: prev.items.filter((_, i) => i !== idx) } : null
+                                )
+                              }
+                              className="text-xs text-[#DC2626] font-semibold cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Digestion Time Card */}
+                  <div className="p-3.5 rounded-2xl bg-[#FFF7ED] border border-[#FED7AA] space-y-1">
+                    <p className="text-xs font-bold text-[#9A3412] flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      Digestion Time: {describeResult.digestionInfo.digestionTime}
+                    </p>
+                    <p className="text-xs text-[#7C2D12] leading-relaxed">
+                      {describeResult.digestionInfo.gutNotes}
+                    </p>
+                  </div>
+
+                  {/* What to do to maintain after eating */}
+                  <div className="p-3.5 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] space-y-1.5">
+                    <p className="text-xs font-bold text-[#166534] flex items-center gap-1.5">
+                      <Droplets className="w-3.5 h-3.5" />
+                      How to Maintain &amp; Balance After Eating This:
+                    </p>
+                    <p className="text-xs text-[#14532D]">• <strong>Hydration:</strong> {describeResult.recoveryPlan.hydrationTip}</p>
+                    <p className="text-xs text-[#14532D]">• <strong>Next Meal:</strong> {describeResult.recoveryPlan.nextMealTip}</p>
+                    <p className="text-xs text-[#14532D]">• <strong>Activity:</strong> {describeResult.recoveryPlan.activityTip}</p>
+                    <p className="text-[11px] font-semibold text-[#15803D] pt-1">
+                      {describeResult.recoveryPlan.balanceSummary}
+                    </p>
+                  </div>
+
+                  {/* Confirm & Log */}
+                  <button
+                    type="button"
+                    onClick={handleSaveDescribedItems}
+                    disabled={saving || describeResult.items.length === 0}
+                    className="w-full py-3 rounded-full bg-[#1C1917] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>{saving ? 'Logging...' : `Confirm & Log to ${mealSlot}`}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="space-y-4">
               <div className="p-4 rounded-2xl bg-white border border-[#e8e4d0] space-y-3">
