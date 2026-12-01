@@ -433,7 +433,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     href={item.href}
                     className={`flex flex-col items-center flex-1 py-1 px-1.5 rounded-2xl text-[10.5px] font-semibold transition-all tactile-press ${
                       active
-                        ? 'text-[#B45309] bg-[#FEF3C7]/90 font-bold scale-105'
+                        ? 'text-[#B45309] bg-[#F5F2EB] font-bold scale-105'
                         : 'text-[#A8A29E] hover:text-[#1C1917]'
                     }`}
                   >

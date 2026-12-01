@@ -24,6 +24,7 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => ({}));
     const description = String(body.description || '').trim();
+    const clarifications = body.clarifications ? String(body.clarifications).trim().slice(0, 500) : undefined;
     if (!description || description.length < 2) {
       return NextResponse.json(
         { error: 'Please describe what you ate (e.g. "1 masala dosa with chutney" or "2 slices veg pizza").' },
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await describeAndAnalyzeFood(description.slice(0, 500), guard.db.foods, guard.db.aiConfig);
+    const result = await describeAndAnalyzeFood(description.slice(0, 500), guard.db.foods, guard.db.aiConfig, clarifications);
     logger.audit('AI describe food', { length: description.length, mode: result.mode }, guard.session.userId, requestId);
 
     return NextResponse.json(result, { headers: rateLimitResult?.headers || {} });

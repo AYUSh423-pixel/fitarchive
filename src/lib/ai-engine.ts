@@ -702,10 +702,17 @@ export function parseNaturalLanguageFood(
   return { items, clarifyingQuestions };
 }
 
+export interface DescribeClarifyingQuestion {
+  id: string;
+  question: string;
+  options: string[];
+}
+
 export interface DescribeFoodResult {
   mode: string;
   dishTitle: string;
   items: ScannedCandidateItem[];
+  clarifyingQuestions?: DescribeClarifyingQuestion[];
   digestionInfo: {
     digestionTime: string;
     heavinessLevel: 'Light' | 'Moderate' | 'Heavy / Junk';
@@ -722,17 +729,20 @@ export interface DescribeFoodResult {
 export async function describeAndAnalyzeFood(
   description: string,
   foods: FoodItem[],
-  config?: AiConfig
+  config?: AiConfig,
+  clarifications?: string
 ): Promise<DescribeFoodResult> {
   const { provider, apiKey, model, baseUrl } = resolveAiCredentials(config);
 
   const prompt = `You are an expert Indian Pure-Vegetarian Nutritionist & Gut-Health Coach.
 The user ate or wants to log this EXACT food description (it may be a branded fast food like Domino's Choco Lava Cake, a dessert, a homemade Indian dish, vegetable sabzi, rice variety, South Indian item like masala dosa, or street food):
 "${description}"
+${clarifications ? `\nUSER CLARIFICATIONS / ANSWERS FOR HIGHER ACCURACY:\n"${clarifications}"\nAdjust calories, oil/ghee, portion weights, and digestion time strictly based on these user answers!` : ''}
 
 CRITICAL RULES:
 - Analyze the EXACT food/brand/dish the user typed (even if there are minor typos like "domms day loki molten" -> Domino's Choco Lava Molten Cake). NEVER substitute it with an unrelated food like a burger or roti.
 - Provide accurate nutrition breakdown (calories, proteinG, carbsG, fatG, oilGheeGrams, weightGrams, unit, quantity). Assume realistic serving sizes if quantity is not specified. Strictly pure-vegetarian (no eggs/meat/fish).
+- Generate 2–3 short, helpful clarifyingQuestions with 2–3 clickable options each so the user can refine accuracy (e.g., portion size, oil/ghee/butter amount, restaurant vs homemade, or side chutney/cheese).
 - Provide digestion analysis: how long it takes to digest (in hours, or days if heavy fried/junk/sugary food affects water retention/gut transit), heaviness level ("Light", "Moderate", or "Heavy / Junk"), and brief gut notes.
 - Provide Maintenance / Recovery Plan ("what to do after eating this to stay on track"):
   - hydrationTip: exact water/jeera-water/chaas advice
@@ -757,6 +767,13 @@ Output STRICT valid JSON only — no markdown, no extra text:
       "confidence": "high|medium",
       "sharePct": 100,
       "cookingNotes": "brief prep/oil note"
+    }
+  ],
+  "clarifyingQuestions": [
+    {
+      "id": "q1",
+      "question": "How was it prepared / portion size?",
+      "options": ["Light / Small", "Standard Home / Regular", "Rich / Extra Butter or Large"]
     }
   ],
   "digestionInfo": {
@@ -834,6 +851,20 @@ Output STRICT valid JSON only — no markdown, no extra text:
             mode: provider,
             dishTitle: parsed.dishTitle || description,
             items,
+            clarifyingQuestions: Array.isArray(parsed.clarifyingQuestions)
+              ? parsed.clarifyingQuestions
+              : [
+                  {
+                    id: 'portion',
+                    question: 'How big was the serving size?',
+                    options: ['Small / Half', 'Standard / Regular', 'Large / Extra'],
+                  },
+                  {
+                    id: 'oil',
+                    question: 'How much oil, butter, or ghee was used?',
+                    options: ['Minimal / Dry', 'Normal Home Style', 'Rich / Restaurant Butter'],
+                  },
+                ],
             digestionInfo: parsed.digestionInfo || {
               digestionTime: '3–5 hours',
               heavinessLevel: 'Moderate',
@@ -899,6 +930,20 @@ Output STRICT valid JSON only — no markdown, no extra text:
     mode: 'local_estimate',
     dishTitle: fallbackItems.map((i) => i.name.split('(')[0].trim()).slice(0, 2).join(' & '),
     items: fallbackItems,
+    clarifyingQuestions: [
+      {
+        id: 'portion',
+        question: 'How large was your portion?',
+        options: ['Small / Half', 'Regular (1 serving)', 'Large / Double'],
+      },
+      {
+        id: 'prep',
+        question: isDessert ? 'Was it restaurant/packaged or homemade?' : 'How much oil/ghee/butter was used?',
+        options: isDessert
+          ? ['1 standard cup/piece', 'With extra ice cream/sauce', 'Homemade light']
+          : ['Light home-style (1 tsp)', 'Medium (2 tsp)', 'Heavy / Restaurant style'],
+      },
+    ],
     digestionInfo: isJunk
       ? {
           digestionTime: '6–8 hours (1–2 days for full sodium & oil bloat clearance)',

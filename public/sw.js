@@ -1,5 +1,5 @@
 // NutriFit AI — Service Worker with Network-First for HTML (Ensures Instant Updates on Vercel)
-const CACHE_NAME = 'nutrifit-cache-v2';
+const CACHE_NAME = 'nutrifit-cache-v3';
 const PRECACHE_URLS = [
   '/',
   '/manifest.json',

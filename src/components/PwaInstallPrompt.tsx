@@ -18,6 +18,7 @@ export function PwaInstallPrompt() {
     // Check if running in standalone mode (already installed as PWA)
     const standaloneMode =
       window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
 
     setIsStandalone(Boolean(standaloneMode));
