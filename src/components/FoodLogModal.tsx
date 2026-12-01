@@ -403,10 +403,8 @@ export function FoodLogModal({
 
   return (
     <>
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-xs p-0 sm:p-4 animate-fade-in">
-      <div className="bg-white w-full sm:max-w-xl rounded-t-[28px] sm:rounded-3xl max-h-[92vh] flex flex-col shadow-2xl border border-[#E7E3D8] pb-safe animate-fade-in-up">
-        {/* Mobile Drag Indicator */}
-        <div className="w-10 h-1 bg-[#E7E3D8] rounded-full mx-auto mt-2.5 mb-1 sm:hidden" />
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 backdrop-blur-md p-4 animate-fade-in">
+      <div className="bg-white w-full max-w-lg rounded-[28px] max-h-[84dvh] flex flex-col shadow-2xl border border-[#E7E3D8] animate-scale-in overflow-hidden">
 
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-3.5 border-b border-[#F1EFEA]">
@@ -782,17 +780,6 @@ export function FoodLogModal({
                       {describeResult.recoveryPlan.balanceSummary}
                     </p>
                   </div>
-
-                  {/* Confirm & Log */}
-                  <button
-                    type="button"
-                    onClick={handleSaveDescribedItems}
-                    disabled={saving || describeResult.items.length === 0}
-                    className="w-full py-3 rounded-full bg-[#1C1917] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-50"
-                  >
-                    <Check className="w-4 h-4" />
-                    <span>{saving ? 'Logging...' : `Confirm & Log to ${mealSlot}`}</span>
-                  </button>
                 </div>
               )}
             </div>
@@ -956,6 +943,26 @@ export function FoodLogModal({
             </div>
           )}
         </div>
+
+        {/* Sticky Footer for Describe AI Confirm & Log (OK) Button */}
+        {mode === 'describe' && describeResult && (
+          <div className="px-6 py-3.5 border-t border-[#F1EFEA] bg-white shrink-0 space-y-2">
+            {error && (
+              <div className="p-2.5 rounded-xl bg-[#fee2e2] text-[#dc2626] text-xs font-semibold text-center">
+                {error}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleSaveDescribedItems}
+              disabled={saving || describeResult.items.length === 0}
+              className="w-full py-3.5 rounded-2xl bg-[#1C1917] hover:bg-[#38240d] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-50 tactile-press-sm"
+            >
+              <Check className="w-4 h-4" />
+              <span>{saving ? 'Logging to Diary…' : `OK • Confirm & Log to ${mealSlot}`}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
 

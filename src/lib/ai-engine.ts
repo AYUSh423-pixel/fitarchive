@@ -727,17 +727,18 @@ export async function describeAndAnalyzeFood(
   const { provider, apiKey, model, baseUrl } = resolveAiCredentials(config);
 
   const prompt = `You are an expert Indian Pure-Vegetarian Nutritionist & Gut-Health Coach.
-The user ate or wants to log this food description (which may be a homemade Indian dish, vegetable sabzi, rice variety, South Indian item like masala dosa, or junk/street food like pizza/samosa/momos):
+The user ate or wants to log this EXACT food description (it may be a branded fast food like Domino's Choco Lava Cake, a dessert, a homemade Indian dish, vegetable sabzi, rice variety, South Indian item like masala dosa, or street food):
 "${description}"
 
-Analyze EVERY food item mentioned and provide:
-1. Accurate nutrition breakdown (calories, proteinG, carbsG, fatG, oilGheeGrams, weightGrams, unit, quantity). Assume realistic Indian household or restaurant portions if quantity is not specified. Strictly pure-vegetarian (no eggs/meat/fish).
-2. Digestion analysis: how long it takes to digest (in hours, or days if heavy fried/junk food affects water retention/gut transit), heaviness level ("Light", "Moderate", or "Heavy / Junk"), and brief gut notes.
-3. Maintenance / Recovery Plan ("what to do after eating this to stay on track"):
-   - hydrationTip: exact water/jeera-water/chaas advice
-   - nextMealTip: what to eat for the next meal to balance macros & hit protein
-   - activityTip: step count or light walk recommendation
-   - balanceSummary: encouraging 1-line reassurance
+CRITICAL RULES:
+- Analyze the EXACT food/brand/dish the user typed (even if there are minor typos like "domms day loki molten" -> Domino's Choco Lava Molten Cake). NEVER substitute it with an unrelated food like a burger or roti.
+- Provide accurate nutrition breakdown (calories, proteinG, carbsG, fatG, oilGheeGrams, weightGrams, unit, quantity). Assume realistic serving sizes if quantity is not specified. Strictly pure-vegetarian (no eggs/meat/fish).
+- Provide digestion analysis: how long it takes to digest (in hours, or days if heavy fried/junk/sugary food affects water retention/gut transit), heaviness level ("Light", "Moderate", or "Heavy / Junk"), and brief gut notes.
+- Provide Maintenance / Recovery Plan ("what to do after eating this to stay on track"):
+  - hydrationTip: exact water/jeera-water/chaas advice
+  - nextMealTip: what to eat for the next meal to balance macros & hit protein
+  - activityTip: step count or light walk recommendation
+  - balanceSummary: encouraging 1-line reassurance
 
 Output STRICT valid JSON only — no markdown, no extra text:
 {
@@ -855,11 +856,12 @@ Output STRICT valid JSON only — no markdown, no extra text:
   // Smart Local Fallback
   const parsed = parseNaturalLanguageFood(description, foods);
   const lower = description.toLowerCase();
-  const isJunk = /pizza|burger|fries|samosa|vada pav|pav bhaji|chole bhature|maggi|momos|chips|gulab jamun|ice cream|cake|pastry|cola|cold drink|fried/i.test(lower);
+  const isDessert = /choco|lava|molten|cake|brownie|chocolate|gulab jamun|ice cream|pastry|sweet|mithai|cookie|donut|waffle/i.test(lower);
+  const isJunk = isDessert || /pizza|burger|fries|samosa|vada pav|pav bhaji|chole bhature|maggi|momos|chips|cola|cold drink|fried|pasta|sandwich|manchurian|chowmein|noodles/i.test(lower);
   const isHeavy = isJunk || /biryani|paratha|dosa|paneer butter|dal makhani|pulao/i.test(lower);
 
   const fallbackItems: ScannedCandidateItem[] =
-    parsed.items.length > 0
+    parsed.items.length > 0 && !isDessert
       ? parsed.items.map((it, idx) => ({
           tempId: `desc-local-${idx}`,
           foodId: it.foodId,
@@ -878,18 +880,18 @@ Output STRICT valid JSON only — no markdown, no extra text:
       : [
           {
             tempId: 'desc-local-0',
-            name: description.trim().slice(0, 60),
+            name: isDessert && /lava|molten/i.test(lower) ? 'Choco Lava Molten Cake (1 pc)' : description.trim().slice(0, 60),
             quantity: 1,
             unit: 'serving',
-            weightGrams: 180,
-            calories: isJunk ? 380 : isHeavy ? 310 : 210,
-            proteinG: isJunk ? 8 : 7,
-            carbsG: isJunk ? 46 : 32,
-            fatG: isJunk ? 17 : 8,
-            oilGheeGrams: isJunk ? 14 : 6,
-            confidence: 'low',
+            weightGrams: isDessert ? 95 : 180,
+            calories: isDessert ? 340 : isJunk ? 380 : isHeavy ? 310 : 210,
+            proteinG: isDessert ? 5 : isJunk ? 8 : 7,
+            carbsG: isDessert ? 44 : isJunk ? 46 : 32,
+            fatG: isDessert ? 16 : isJunk ? 17 : 8,
+            oilGheeGrams: isDessert ? 12 : isJunk ? 14 : 6,
+            confidence: 'medium',
             sharePct: 100,
-            cookingNotes: 'Estimated serving (edit values below if needed)',
+            cookingNotes: isDessert ? 'Rich chocolate dessert estimate' : 'Estimated serving',
           },
         ];
 

@@ -141,20 +141,37 @@ export async function POST(req: Request) {
     // Validate food log items
     const incomingItems = Array.isArray(body.items) ? body.items : [body];
     const validatedItems: FoodLog[] = [];
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const VALID_UNITS = new Set(['serving', 'grams', 'g', 'ml', 'piece', 'slice', 'plate', 'cup', 'tbsp', 'tsp', 'bowl']);
+    const normalizeUnit = (raw: unknown): FoodUnit => {
+      const s = String(raw || 'serving').toLowerCase().trim();
+      if (VALID_UNITS.has(s)) return s as FoodUnit;
+      if (s.startsWith('piece') || s === 'pc' || s === 'pcs') return 'piece';
+      if (s.startsWith('bowl') || s === 'katori') return 'bowl';
+      if (s.startsWith('slice')) return 'slice';
+      if (s.startsWith('cup')) return 'cup';
+      if (s.startsWith('plate')) return 'serving';
+      if (s.startsWith('gram') || s === 'gm' || s === 'gms') return 'g';
+      return 'serving';
+    };
 
     for (const item of incomingItems) {
+      const rawFoodId = item.foodId ? String(item.foodId) : undefined;
+      const safeFoodId = rawFoodId && UUID_RE.test(rawFoodId) ? rawFoodId : undefined;
+      const safeUnit = normalizeUnit(item.unit);
+
       const validation = foodLogSchema.safeParse({
-        foodId: item.foodId,
-        foodName: item.foodName,
+        foodId: safeFoodId,
+        foodName: String(item.foodName || 'Logged Meal').slice(0, 200),
         mealSlot: item.mealSlot || body.mealSlot || 'lunch',
-        quantity: item.quantity,
-        unit: item.unit,
-        weightGrams: item.weightGrams,
-        calories: item.calories,
-        proteinG: item.proteinG,
-        carbsG: item.carbsG,
-        fatG: item.fatG,
-        oilGheeGrams: item.oilGheeGrams,
+        quantity: Math.max(0.1, Number(item.quantity || 1)),
+        unit: safeUnit,
+        weightGrams: Math.max(1, Number(item.weightGrams || 100)),
+        calories: Math.max(0, Number(item.calories || 0)),
+        proteinG: Math.max(0, Number(item.proteinG || 0)),
+        carbsG: Math.max(0, Number(item.carbsG || 0)),
+        fatG: Math.max(0, Number(item.fatG || 0)),
+        oilGheeGrams: item.oilGheeGrams !== undefined ? Math.max(0, Number(item.oilGheeGrams)) : undefined,
         loggingMethod: item.loggingMethod,
         confidence: item.confidence,
         notes: item.notes,

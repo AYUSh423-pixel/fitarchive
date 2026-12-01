@@ -42,6 +42,7 @@ export default function IndianFoodExplorePage() {
   const [mealSlot, setMealSlot] = useState<MealSlot>('lunch');
   const [addingToMeal, setAddingToMeal] = useState(false);
   const [describeModalOpen, setDescribeModalOpen] = useState(false);
+  const [loggedBanner, setLoggedBanner] = useState(false);
 
   const loadFoods = useCallback(async () => {
     setLoading(true);
@@ -455,8 +456,18 @@ export default function IndianFoodExplorePage() {
         onClose={() => setDescribeModalOpen(false)}
         initialMode="describe"
         initialQuery={query}
-        onSaved={() => setDescribeModalOpen(false)}
+        onSaved={() => {
+          setDescribeModalOpen(false);
+          setLoggedBanner(true);
+          setTimeout(() => setLoggedBanner(false), 3500);
+        }}
       />
+
+      {loggedBanner && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[80] px-4 py-2 rounded-full bg-[#1C1917] text-white text-xs font-bold shadow-lg animate-fade-in">
+          Added to your Today &amp; Diary log!
+        </div>
+      )}
     </div>
   );
 }
