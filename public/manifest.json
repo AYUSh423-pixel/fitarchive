@@ -4,10 +4,11 @@
   "description": "Personal AI-powered pure-vegetarian Indian dietitian, food scanner, and body transformation tracker.",
   "start_url": "/",
   "scope": "/",
-  "display": "standalone",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
   "orientation": "portrait-primary",
   "background_color": "#F6F4EE",
-  "theme_color": "#B45309",
+  "theme_color": "#F6F4EE",
   "categories": ["health", "fitness", "food"],
   "icons": [
     {

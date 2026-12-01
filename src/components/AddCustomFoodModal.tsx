@@ -160,8 +160,8 @@ export function AddCustomFoodModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-xs p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl max-h-[95vh] flex flex-col shadow-2xl border border-[#e8e4d0]">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 backdrop-blur-md p-4 animate-fade-in">
+      <div className="bg-white w-full max-w-lg rounded-[28px] max-h-[84dvh] flex flex-col shadow-2xl border border-[#e8e4d0] animate-scale-in overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#e8e4d0]">
           <div>
